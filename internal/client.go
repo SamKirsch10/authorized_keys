@@ -45,17 +45,39 @@ func (c *Client) getFile(cl *http.Client, targetFile string) {
 	resp, err := cl.Get(fmt.Sprintf("http://%s", c.authServer))
 	if err != nil {
 		log.Printf("got error from requesting new authorized_keys! %v\n", err)
-	} else {
-		f, err := io.ReadAll(resp.Body)
-		if err != nil {
-			log.Printf("got error from reading new authorized_keys! %v\n", err)
-		} else {
-			if err = os.WriteFile(targetFile, f, 0600); err != nil {
-				log.Printf("failed to write new authorized keys file to %s: %v", targetFile, err)
-			} else {
-				os.Chown(targetFile, 1000, 1000)
-				log.Println("successfully wrote new file")
-			}
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("server returned %s, keeping existing authorized_keys\n", resp.Status)
+		return
+	}
+
+	f, err := io.ReadAll(resp.Body)
+	if err != nil {
+		log.Printf("got error from reading new authorized_keys! %v\n", err)
+		return
+	}
+
+	// Never write a file that would lock everyone out or that sshd would choke on.
+	keys, errs := parseAuthorizedKeys(string(f))
+	if len(errs) > 0 {
+		for _, e := range errs {
+			log.Printf("invalid key on line %d: %s\n", e.Line, e.Reason)
 		}
+		log.Println("keeping existing authorized_keys")
+		return
+	}
+	if len(keys) == 0 {
+		log.Println("server returned no keys, keeping existing authorized_keys")
+		return
+	}
+
+	if err = os.WriteFile(targetFile, f, 0600); err != nil {
+		log.Printf("failed to write new authorized keys file to %s: %v", targetFile, err)
+	} else {
+		os.Chown(targetFile, 1000, 1000)
+		log.Printf("successfully wrote new file with %d keys\n", len(keys))
 	}
 }

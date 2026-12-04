@@ -16,7 +16,7 @@ archives:
     name_template: >-
       {{ .Binary }}_{{ .Version }}_
       {{- if eq .Os "darwin" }}osx{{ else }}{{ .Os }}{{ end }}_
-      {{- if eq .Arch "amd64" }}x86_64{{ end }}
+      {{- if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}
 
 # Release notes are generated, not hand-written. "github-native" delegates to
 # GitHub's own release-notes generator, which lists each merged PR with its

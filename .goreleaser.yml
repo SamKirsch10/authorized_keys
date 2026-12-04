@@ -1,7 +1,7 @@
 version: 2
 
 builds:
-  - binary: grpcui
+  - binary: authorized_keys
     goos:
       - linux
       - darwin

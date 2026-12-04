@@ -3,21 +3,19 @@ package internal
 import (
 	"context"
 	_ "embed"
-	"encoding/base64"
 	"fmt"
+	"html/template"
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
-	"text/template"
+
+	"golang.org/x/crypto/ssh"
 )
 
 var (
 	//go:embed html/admin.html
 	adminHTML string
-	//go:embed html/updated.html
-	updatedHTML string
 )
 
 type Admin struct {
@@ -51,6 +49,30 @@ func (a *Admin) Run(ctx context.Context) {
 	log.Fatal(http.ListenAndServe(fmt.Sprintf(":%d", a.serverPort), nil))
 }
 
+type lineError struct {
+	Line   int
+	Text   string
+	Reason string
+}
+
+type keyInfo struct {
+	Line        int
+	Type        string
+	Comment     string
+	Fingerprint string
+}
+
+type adminPage struct {
+	User     string
+	Contents string
+	Keys     []keyInfo
+	Errors   []lineError
+	ErrorMsg string
+	Saved    bool
+}
+
+var adminTmpl = template.Must(template.New("admin").Parse(adminHTML))
+
 func (a *Admin) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	msg, ok := checkBasicAuthAndSSH(r)
 	if !ok {
@@ -60,69 +82,66 @@ func (a *Admin) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var errorMsg string
+	page := adminPage{
+		User:     msg,
+		Contents: a.authContents,
+		Saved:    r.URL.Query().Has("saved"),
+	}
+	status := http.StatusOK
+
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte("Failed to parse form"))
+			http.Error(w, "Failed to parse form", http.StatusBadRequest)
 			return
 		}
-		newContents := r.FormValue("authContents")
-		// Validate each key line
-		lines := strings.Split(newContents, "\n")
-		for i, line := range lines {
-			if strings.HasPrefix(line, "#") {
-				continue
-			}
-			if !isValidSSHKey(line) {
-				errorMsg = "Error: Invalid SSH public key on line " + strconv.Itoa(i+1) + ":<br><code>" + htmlEscape(line) + "</code>"
-				break
-			}
+		// Browsers submit textareas with CRLF line endings; sshd expects LF.
+		newContents := strings.ReplaceAll(r.FormValue("authContents"), "\r\n", "\n")
+		if newContents != "" && !strings.HasSuffix(newContents, "\n") {
+			newContents += "\n"
 		}
-		if errorMsg == "" {
+		// Keep the submitted text on failure so the user doesn't lose their edits.
+		page.Contents = newContents
+		if _, page.Errors = parseAuthorizedKeys(newContents); len(page.Errors) > 0 {
+			status = http.StatusUnprocessableEntity
+		} else if err := os.WriteFile(a.authFilePath, []byte(newContents), 0600); err != nil {
+			page.ErrorMsg = "Failed to write file: " + err.Error()
+			status = http.StatusInternalServerError
+		} else {
 			a.authContents = newContents
-			if err := os.WriteFile(a.authFilePath, []byte(a.authContents), 0600); err != nil {
-				errorMsg = "Failed to write file: " + htmlEscape(err.Error())
-			} else {
-				w.Write([]byte(updatedHTML))
-				return
-			}
+			http.Redirect(w, r, "/admin?saved=1", http.StatusSeeOther)
+			return
 		}
 	}
-	w.Header().Set("Content-Type", "text/html")
-	adminTmpl := template.Must(template.New("admin").Parse(adminHTML))
-	adminTmpl.Execute(w, struct {
-		AuthContents string
-		ErrorMsg     string
-	}{
-		AuthContents: a.authContents,
-		ErrorMsg:     errorMsg,
-	})
 
+	page.Keys, _ = parseAuthorizedKeys(a.authContents)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := adminTmpl.Execute(w, page); err != nil {
+		log.Printf("failed to render admin page: %v\n", err)
+	}
 }
 
-// isValidSSHKey checks if a line is a valid SSH public key
-func isValidSSHKey(line string) bool {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.HasPrefix(line, "#") {
-		return true // comments and blank lines are allowed
-	}
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return false
-	}
-	if fields[0] != "ssh-rsa" && fields[0] != "ssh-ed25519" && !strings.HasPrefix(fields[0], "ecdsa-") {
-		return false
-	}
-	keyBlob := fields[1]
-	// Check base64 validity
-	_, err := base64.StdEncoding.DecodeString(keyBlob)
-	if err != nil {
-		// Try RawStdEncoding (no padding)
-		_, err2 := base64.RawStdEncoding.DecodeString(keyBlob)
-		if err2 != nil {
-			return false
+// parseAuthorizedKeys validates every line of an authorized_keys file,
+// returning a summary of the valid keys and an error for each invalid line.
+func parseAuthorizedKeys(contents string) ([]keyInfo, []lineError) {
+	var keys []keyInfo
+	var errs []lineError
+	for i, line := range strings.Split(contents, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
 		}
+		pub, comment, _, _, err := ssh.ParseAuthorizedKey([]byte(trimmed))
+		if err != nil {
+			errs = append(errs, lineError{Line: i + 1, Text: trimmed, Reason: err.Error()})
+			continue
+		}
+		keys = append(keys, keyInfo{
+			Line:        i + 1,
+			Type:        pub.Type(),
+			Comment:     comment,
+			Fingerprint: ssh.FingerprintSHA256(pub),
+		})
 	}
-	return true
+	return keys, errs
 }

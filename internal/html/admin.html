@@ -2,56 +2,256 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Edit authorized_keys</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>authorized_keys</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
     <style>
-        body { font-family: 'Segoe UI', Arial, sans-serif; background: #f7f7fa; }
-        .container { max-width: 700px; margin: 40px auto; background: #fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 32px 24px; }
-        h1 { margin-top: 0; color: #2d3748; }
-        .CodeMirror { height: 300px; border-radius: 6px; border: 1px solid #cbd5e1; margin-bottom: 18px; font-size: 15px; background: #f8fafc; }
-        button, input[type="submit"] { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 10px 22px; font-size: 16px; cursor: pointer; transition: background 0.2s; }
-        button:hover, input[type="submit"]:hover { background: #1d4ed8; }
-        .error {
-            background: #fee2e2;
-            color: #b91c1c;
-            border: 1px solid #fca5a5;
-            border-radius: 6px;
-            padding: 10px;
-            margin-bottom: 18px;
-            overflow: auto;
-            word-break: break-word;
-            white-space: pre-wrap;
-            max-width: 100%;
+        :root {
+            --bg: #f5f6f8; --surface: #fff; --surface-2: #f8fafc; --border: #dde1e7;
+            --text: #1f2937; --muted: #6b7280; --accent: #2563eb; --accent-hover: #1d4ed8;
+            --ok-bg: #dcfce7; --ok-text: #166534; --ok-border: #86efac;
+            --err-bg: #fee2e2; --err-text: #b91c1c; --err-border: #fca5a5; --err-line: rgba(239, 68, 68, 0.12);
+            --comment: #6b7280; --keytype: #7c3aed; --blob: #64748b;
         }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0f1115; --surface: #171a21; --surface-2: #11141a; --border: #2a2f3a;
+                --text: #e5e7eb; --muted: #9ca3af; --accent: #3b82f6; --accent-hover: #60a5fa;
+                --ok-bg: #052e16; --ok-text: #86efac; --ok-border: #166534;
+                --err-bg: #2a1215; --err-text: #fca5a5; --err-border: #7f1d1d; --err-line: rgba(239, 68, 68, 0.18);
+                --comment: #6b7280; --keytype: #c4b5fd; --blob: #8b95a7;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; background: var(--bg); color: var(--text); }
+        .container { max-width: 960px; margin: 32px auto; padding: 0 16px; }
+        header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+        h1 { margin: 0; font-size: 22px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        h2 { font-size: 15px; margin: 0 0 10px; }
+        .muted { color: var(--muted); font-size: 13px; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+        .banner { border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; border: 1px solid; }
+        .banner.ok { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+        .banner.error { background: var(--err-bg); color: var(--err-text); border-color: var(--err-border); }
+        .banner ul { margin: 6px 0 0; padding-left: 18px; }
+        .banner li { margin: 4px 0; }
+        .banner a { color: inherit; font-weight: 600; }
+        code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all; }
+
+        .CodeMirror { height: 420px; border: 1px solid var(--border); border-radius: 8px; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-2); color: var(--text); }
+        .CodeMirror-gutters { background: var(--surface-2); border-right: 1px solid var(--border); }
+        .CodeMirror-linenumber { color: var(--muted); }
+        .CodeMirror-cursor { border-left-color: var(--text); }
+        .CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected { background: rgba(59, 130, 246, 0.25); }
+        .cm-comment { color: var(--comment); font-style: italic; }
+        .cm-keytype { color: var(--keytype); font-weight: 600; }
+        .cm-blob { color: var(--blob); }
+        .line-error { background: var(--err-line); }
+        .gutter-error { width: 10px; }
+        .gutter-error .dot { display: block; width: 7px; height: 7px; margin-top: 7px; border-radius: 50%; background: var(--err-text); }
+
+        .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+        .toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+        kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+        button { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 9px 20px; font-size: 15px; cursor: pointer; transition: background 0.15s, opacity 0.15s; }
+        button:hover:not(:disabled) { background: var(--accent-hover); }
+        button:disabled { opacity: 0.45; cursor: default; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+        th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+        th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; }
+        tr:last-child td { border-bottom: none; }
+        tbody tr { cursor: pointer; }
+        tbody tr:hover { background: var(--surface-2); }
+        .scroll { overflow-x: auto; }
+        @media (max-width: 640px) { .hide-sm { display: none; } }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>Edit authorized_keys</h1>
-        <form method="POST" onsubmit="return submitForm();">
-            <label for="authContents">Edit contents:</label>
-            <textarea name="authContents" id="authContents" style="display:none;">{{.AuthContents}}</textarea>
-            <div id="editor"></div>
-            <br>
-            <input type="submit" value="Save">
-        </form>
-        {{if .ErrorMsg}}
-        <div class="error">{{.ErrorMsg}}</div>
-        {{end}}
+<div class="container">
+    <header>
+        <h1>authorized_keys</h1>
+        <span class="muted">Signed in as <strong>{{.User}}</strong></span>
+    </header>
+
+    {{if .Saved}}<div class="banner ok" id="saved">Saved. sshd will use the new keys on the next login.</div>{{end}}
+    {{if .ErrorMsg}}<div class="banner error">{{.ErrorMsg}}</div>{{end}}
+    {{if .Errors}}
+    <div class="banner error">
+        Not saved — {{len .Errors}} invalid line{{if gt (len .Errors) 1}}s{{end}}:
+        <ul>
+            {{range .Errors}}<li><a href="#" data-line="{{.Line}}">Line {{.Line}}</a>: {{.Reason}}<br><code>{{.Text}}</code></li>{{end}}
+        </ul>
     </div>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/shell/shell.min.js"></script>
-    <script>
-        var editor = CodeMirror(document.getElementById('editor'), {
-            value: document.getElementById('authContents').value,
-            mode: 'shell',
-            lineNumbers: true,
-            theme: 'default'
-        });
-        function submitForm() {
-            document.getElementById('authContents').value = editor.getValue();
-            return true;
+    {{end}}
+
+    <form method="POST" class="card" id="form">
+        <textarea name="authContents" id="authContents" hidden>{{.Contents}}</textarea>
+        <div id="editor"></div>
+        <div class="toolbar">
+            <span class="muted" id="status">One key per line. Lines starting with <code>#</code> are comments.</span>
+            <span style="display:flex; align-items:center; gap:14px;">
+                <label><input type="checkbox" id="wrap" checked> Wrap lines</label>
+                <span class="muted hide-sm"><kbd>⌘/Ctrl</kbd> + <kbd>S</kbd></span>
+                <button type="submit" id="save">Save</button>
+            </span>
+        </div>
+    </form>
+
+    <section class="card">
+        <h2>Saved keys <span class="muted">({{len .Keys}})</span></h2>
+        {{if .Keys}}
+        <div class="scroll">
+            <table>
+                <thead><tr><th>Line</th><th>Type</th><th>Comment</th><th class="hide-sm">Fingerprint</th></tr></thead>
+                <tbody>
+                {{range .Keys}}
+                <tr data-line="{{.Line}}">
+                    <td>{{.Line}}</td>
+                    <td><code>{{.Type}}</code></td>
+                    <td>{{if .Comment}}{{.Comment}}{{else}}<span class="muted">—</span>{{end}}</td>
+                    <td class="hide-sm"><code>{{.Fingerprint}}</code></td>
+                </tr>
+                {{end}}
+                </tbody>
+            </table>
+        </div>
+        {{else}}
+        <p class="muted" style="margin:0">No keys in the file yet.</p>
+        {{end}}
+    </section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script>
+    // Minimal authorized_keys highlighter: comments, key type, base64 blob, trailing comment.
+    var KEY_TYPE = /^(ssh-(rsa|dss|ed25519)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)(-cert-v01@openssh\.com)?$/;
+    CodeMirror.defineMode('authkeys', function () {
+        return {
+            startState: function () { return { seenType: false, seenBlob: false }; },
+            token: function (stream, state) {
+                if (stream.sol()) { state.seenType = state.seenBlob = false; }
+                if (stream.eatSpace()) return null;
+                if (stream.sol() && stream.peek() === '#') { stream.skipToEnd(); return 'comment'; }
+                if (state.seenBlob) { stream.skipToEnd(); return null; }
+                stream.match(/^("[^"]*"|[^\s"])+/) || stream.next();
+                var word = stream.current();
+                if (!state.seenType && KEY_TYPE.test(word)) { state.seenType = true; return 'keytype'; }
+                if (state.seenType) { state.seenBlob = true; return 'blob'; }
+                return 'attribute'; // options such as from="..." or no-pty
+            }
+        };
+    });
+
+    var textarea = document.getElementById('authContents');
+    var saveBtn = document.getElementById('save');
+    var statusEl = document.getElementById('status');
+    var editor = CodeMirror(document.getElementById('editor'), {
+        value: textarea.value,
+        mode: 'authkeys',
+        lineNumbers: true,
+        lineWrapping: true,
+        gutters: ['gutter-error', 'CodeMirror-linenumbers'],
+        extraKeys: {
+            'Cmd-S': function () { submit(); },
+            'Ctrl-S': function () { submit(); }
         }
-    </script>
+    });
+
+    var initial = {{.Contents}};
+    var serverErrors = [{{range $i, $e := .Errors}}{{if $i}},{{end}}{{$e.Line}}{{end}}];
+    var dirty = serverErrors.length > 0; // a rejected submit hasn't been saved yet
+    var submitting = false;
+
+    // Client-side check so problems show up before saving; the server re-validates.
+    function lineProblem(text) {
+        var t = text.trim();
+        if (!t || t[0] === '#') return null;
+        var fields = t.match(/("[^"]*"|[^\s"])+/g) || [];
+        var idx = fields.findIndex(function (f) { return KEY_TYPE.test(f); });
+        if (idx < 0) return 'Unknown or missing key type';
+        var blob = fields[idx + 1];
+        if (!blob) return 'Missing key data';
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(blob)) return 'Key data is not valid base64';
+        return null;
+    }
+
+    function validate() {
+        var bad = 0;
+        var unchanged = editor.getValue() === initial;
+        editor.operation(function () {
+            editor.eachLine(function (handle) {
+                var n = handle.lineNo();
+                var problem = lineProblem(handle.text) ||
+                    (unchanged && serverErrors.indexOf(n + 1) >= 0 ? 'Rejected by server' : null);
+                editor[problem ? 'addLineClass' : 'removeLineClass'](handle, 'background', 'line-error');
+                var marker = null;
+                if (problem) {
+                    bad++;
+                    marker = document.createElement('span');
+                    marker.className = 'dot';
+                    marker.title = problem;
+                }
+                editor.setGutterMarker(handle, 'gutter-error', marker);
+            });
+        });
+        return bad;
+    }
+
+    function refresh() {
+        var bad = validate();
+        saveBtn.disabled = !dirty;
+        if (bad) {
+            statusEl.textContent = bad + ' line' + (bad > 1 ? 's look' : ' looks') + ' invalid — hover the red dot for details.';
+        } else {
+            statusEl.textContent = dirty ? 'Unsaved changes.' : 'No changes.';
+        }
+    }
+
+    function submit() {
+        if (!dirty) return;
+        var form = document.getElementById('form');
+        if (form.requestSubmit) form.requestSubmit(); else form.submit();
+    }
+
+    function jumpTo(line) {
+        editor.focus();
+        editor.setCursor({ line: line - 1, ch: 0 });
+        editor.scrollIntoView({ line: line - 1, ch: 0 }, 120);
+    }
+
+    editor.on('change', function () {
+        dirty = editor.getValue() !== initial || serverErrors.length > 0;
+        refresh();
+    });
+
+    document.getElementById('form').addEventListener('submit', function () {
+        textarea.value = editor.getValue();
+        submitting = true;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+    });
+
+    document.getElementById('wrap').addEventListener('change', function (e) {
+        editor.setOption('lineWrapping', e.target.checked);
+    });
+
+    document.addEventListener('click', function (e) {
+        var el = e.target.closest('[data-line]');
+        if (!el) return;
+        e.preventDefault();
+        jumpTo(parseInt(el.getAttribute('data-line'), 10));
+    });
+
+    window.addEventListener('beforeunload', function (e) {
+        if (dirty && !submitting) { e.preventDefault(); e.returnValue = ''; }
+    });
+
+    // Drop ?saved=1 so a reload doesn't show the banner again.
+    if (document.getElementById('saved')) history.replaceState(null, '', location.pathname);
+
+    refresh();
+    if (serverErrors.length) jumpTo(serverErrors[0]);
+</script>
 </body>
 </html>

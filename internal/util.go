@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -12,26 +11,6 @@ import (
 
 type ProcessRunner interface {
 	Run(ctx context.Context)
-}
-
-// htmlEscape escapes <, >, &, and " for safe HTML rendering
-func htmlEscape(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch r {
-		case '<':
-			b.WriteString("&lt;")
-		case '>':
-			b.WriteString("&gt;")
-		case '&':
-			b.WriteString("&amp;")
-		case '"':
-			b.WriteString("&quot;")
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 // checkBasicAuthAndSSH verifies basic auth and tests SSH login to authServer

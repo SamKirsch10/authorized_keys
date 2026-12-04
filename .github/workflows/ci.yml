@@ -85,7 +85,7 @@ jobs:
 
   summary:
     name: Summarize
-    needs: [release, docker]
+    needs: [release]
     runs-on: ubuntu-latest
     steps:
       - name: Dry run summary

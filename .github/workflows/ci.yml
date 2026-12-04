@@ -1,12 +1,9 @@
 name: Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version, sem-ver format: vM.N.P"
-        required: true
-        type: string
+  push:
+    tags:
+      - 'v*'
 
 # Only one release may be in flight at a time.
 concurrency:

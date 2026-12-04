@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/base64"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -22,10 +23,10 @@ var (
 type Admin struct {
 	authFilePath string
 	authContents string
-	serverPort   string
+	serverPort   int
 }
 
-func NewServer(authFilePath, serverPort string) ProcessRunner {
+func NewServer(authFilePath string, serverPort int) ProcessRunner {
 	return &Admin{
 		authFilePath: authFilePath,
 		serverPort:   serverPort,
@@ -46,8 +47,8 @@ func (a *Admin) Run(ctx context.Context) {
 
 	http.HandleFunc("/admin", a.handleAdmin)
 
-	log.Println("listening on port " + a.serverPort)
-	log.Fatal(http.ListenAndServe(":"+a.serverPort, nil))
+	log.Printf("listening on port %d\n", a.serverPort)
+	log.Fatal(http.ListenAndServe(fmt.Sprintf(":%d", a.serverPort), nil))
 }
 
 func (a *Admin) handleAdmin(w http.ResponseWriter, r *http.Request) {

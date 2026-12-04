@@ -10,7 +10,12 @@ import (
 	"github.com/samkirsch10/authorized_keys/internal"
 )
 
+// version is set at build time via -ldflags "-X main.version=..." (see .goreleaser.yml).
+var version = "dev"
+
 var (
+	showVersion = flag.Bool("version", false, "Print the version and exit")
+
 	server     = flag.Bool("server", false, "Set to server mode")
 	port       = flag.Int("port", 80, "Port the server will listen on or the client will request")
 	authFile   = flag.String("file", "", "Location of authorized_keys file to serve.")
@@ -23,6 +28,11 @@ var (
 
 func main() {
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	if *server && *client {
 		log.Fatal("Only one of -server or -client toggles can be used!")

@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - 'v*'
+  # Manual fallback for (re-)releasing an already-pushed tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v0.2.3"
+        required: true
+        type: string
 
 # Only one release may be in flight at a time.
 concurrency:
@@ -22,6 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # On a tag push inputs.tag is empty, so this falls back to the pushed tag.
+          ref: ${{ inputs.tag || github.ref }}
           # goreleaser needs full history (and existing tags) to compute the change log
           fetch-depth: 0
 

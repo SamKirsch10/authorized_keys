@@ -26,6 +26,9 @@ func NewClient(user string, interval time.Duration, authServer string) ProcessRu
 
 func (c *Client) Run(ctx context.Context) {
 	targetFile := fmt.Sprintf("/home/%s/.ssh/authorized_keys", c.user)
+	if c.user == "root" {
+		targetFile = "/root/.ssh/authorized_keys"
+	}
 	ticker := time.NewTicker(c.interval)
 	cl := http.DefaultClient
 	log.Printf("will check for new file every %s", c.interval.String())

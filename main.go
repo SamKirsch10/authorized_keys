@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/samkirsch10/authorized_keys/internal"
+	"golang.org/x/crypto/ssh"
 )
 
 // version is set at build time via -ldflags "-X main.version=..." (see .goreleaser.yml).
@@ -20,6 +21,8 @@ var (
 	port       = flag.Int("port", 80, "Port the server will listen on or the client will request")
 	authFile   = flag.String("file", "", "Location of authorized_keys file to serve.")
 	authServer = flag.String("auth-server", "", "Server endpoint for clients")
+	signKey    = flag.String("sign-key", "", "Private SSH key the server signs authorized_keys with")
+	verifyKey  = flag.String("verify-key", "", "Public SSH key the client requires authorized_keys to be signed by")
 
 	client              = flag.Bool("client", false, "Set to client mode")
 	user                = flag.String("user", "", "User to apply authorized_keys file in client mode.")
@@ -53,9 +56,23 @@ func main() {
 		if *authFile == "" {
 			log.Fatal("-file required when running in server mode.")
 		}
-		process = internal.NewServer(*authFile, *port)
+		var signer ssh.Signer
+		if *signKey != "" {
+			var err error
+			if signer, err = internal.LoadSigner(*signKey); err != nil {
+				log.Fatalf("failed to load -sign-key: %v", err)
+			}
+		}
+		process = internal.NewServer(*authFile, *port, signer)
 	} else if *client {
-		process = internal.NewClient(*user, *clientCheckInterval, fmt.Sprintf("%s:%d", *authServer, *port))
+		var pub ssh.PublicKey
+		if *verifyKey != "" {
+			var err error
+			if pub, err = internal.LoadVerifyKey(*verifyKey); err != nil {
+				log.Fatalf("failed to load -verify-key: %v", err)
+			}
+		}
+		process = internal.NewClient(*user, *clientCheckInterval, fmt.Sprintf("%s:%d", *authServer, *port), pub)
 	}
 
 	if process == nil {

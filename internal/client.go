@@ -8,19 +8,23 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 type Client struct {
 	user       string
 	interval   time.Duration
 	authServer string
+	verifyKey  ssh.PublicKey // nil when accepting unsigned files
 }
 
-func NewClient(user string, interval time.Duration, authServer string) ProcessRunner {
+func NewClient(user string, interval time.Duration, authServer string, verifyKey ssh.PublicKey) ProcessRunner {
 	return &Client{
 		user:       user,
 		interval:   interval,
 		authServer: authServer,
+		verifyKey:  verifyKey,
 	}
 }
 
@@ -29,6 +33,11 @@ func (c *Client) Run(ctx context.Context) {
 	ticker := time.NewTicker(c.interval)
 	cl := http.DefaultClient
 	log.Printf("will check for new file every %s", c.interval.String())
+	if c.verifyKey == nil {
+		log.Println("no -verify-key given, accepting unsigned authorized_keys")
+	} else {
+		log.Printf("requiring files signed by %s\n", ssh.FingerprintSHA256(c.verifyKey))
+	}
 	c.getFile(cl, targetFile)
 
 	for {
@@ -58,6 +67,13 @@ func (c *Client) getFile(cl *http.Client, targetFile string) {
 	if err != nil {
 		log.Printf("got error from reading new authorized_keys! %v\n", err)
 		return
+	}
+
+	if c.verifyKey != nil {
+		if err := verifyContents(c.verifyKey, f, resp.Header.Get(signatureHeader)); err != nil {
+			log.Printf("signature check failed, keeping existing authorized_keys: %v\n", err)
+			return
+		}
 	}
 
 	// Never write a file that would lock everyone out or that sshd would choke on.

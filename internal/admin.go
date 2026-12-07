@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -20,27 +21,64 @@ var (
 
 type Admin struct {
 	authFilePath string
-	authContents string
 	serverPort   int
+	signer       ssh.Signer // nil when serving unsigned
+
+	mu           sync.RWMutex
+	authContents string
+	signature    string
 }
 
-func NewServer(authFilePath string, serverPort int) ProcessRunner {
+func NewServer(authFilePath string, serverPort int, signer ssh.Signer) ProcessRunner {
 	return &Admin{
 		authFilePath: authFilePath,
 		serverPort:   serverPort,
+		signer:       signer,
 	}
+}
+
+// setContents updates the served contents and, when signing, their signature together.
+func (a *Admin) setContents(contents string) {
+	var sig string
+	if a.signer != nil {
+		var err error
+		if sig, err = signContents(a.signer, []byte(contents)); err != nil {
+			log.Printf("failed to sign authorized_keys, clients will reject it: %v\n", err)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.authContents = contents
+	a.signature = sig
+}
+
+func (a *Admin) contents() (string, string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.authContents, a.signature
 }
 
 func (a *Admin) Run(ctx context.Context) {
 
 	if f, err := os.ReadFile(a.authFilePath); err != nil {
 		log.Printf("failed to read auth file! %v\n", err)
+		a.setContents("")
 	} else {
-		a.authContents = string(f)
+		a.setContents(string(f))
+	}
+
+	if a.signer == nil {
+		log.Println("no -sign-key given, serving authorized_keys unsigned")
+	} else {
+		log.Printf("signing authorized_keys with %s\n", ssh.FingerprintSHA256(a.signer.PublicKey()))
 	}
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(a.authContents))
+		contents, sig := a.contents()
+		if sig != "" {
+			w.Header().Set(signatureHeader, sig)
+		}
+		w.Write([]byte(contents))
 	})
 
 	http.HandleFunc("/admin", a.handleAdmin)
@@ -82,9 +120,10 @@ func (a *Admin) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	current, _ := a.contents()
 	page := adminPage{
 		User:     msg,
-		Contents: a.authContents,
+		Contents: current,
 		Saved:    r.URL.Query().Has("saved"),
 	}
 	status := http.StatusOK
@@ -107,13 +146,14 @@ func (a *Admin) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			page.ErrorMsg = "Failed to write file: " + err.Error()
 			status = http.StatusInternalServerError
 		} else {
-			a.authContents = newContents
+			a.setContents(newContents)
 			http.Redirect(w, r, "/admin?saved=1", http.StatusSeeOther)
 			return
 		}
 	}
 
-	page.Keys, _ = parseAuthorizedKeys(a.authContents)
+	current, _ = a.contents()
+	page.Keys, _ = parseAuthorizedKeys(current)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := adminTmpl.Execute(w, page); err != nil {
